@@ -158,6 +158,14 @@ fn path_is_protected(raw_arg: &OsStr, cwd: Option<&Path>) -> Option<String> {
     None
 }
 
+/// Checks a path that a command (like `elevatedit`) is about to open
+/// directly, rather than pass as an argument to an exec'd command -- see
+/// `check_command` for the exec path. Only absolute paths are checked
+/// (callers of this should already have canonicalized their input).
+pub fn is_core_path_protected(path: &Path) -> Option<String> {
+    path_is_protected(path.as_os_str(), None)
+}
+
 /// Checks whether this exact command matches one of the "zex syshub ..."
 /// upgrade override patterns (see `UPGRADE_OVERRIDE_PATTERNS`).
 fn matches_upgrade_override(command_base: &str, args: &[std::ffi::OsString]) -> bool {
@@ -240,6 +248,15 @@ mod tests {
         assert!(path_is_protected(OsStr::new("bin/ls"), Some(cwd)).is_some());
         assert!(path_is_protected(OsStr::new("../elsewhere"), Some(cwd)).is_none());
         assert!(path_is_protected(OsStr::new("-rf"), Some(cwd)).is_none());
+    }
+
+    #[test]
+    fn is_core_path_protected_matches_check_command() {
+        assert!(
+            is_core_path_protected(Path::new("/overlayer/syshub/etc/elevators/elevate.toml"))
+                .is_some()
+        );
+        assert!(is_core_path_protected(Path::new("/home/user/notes.txt")).is_none());
     }
 
     #[test]

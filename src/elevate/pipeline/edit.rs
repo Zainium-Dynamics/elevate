@@ -20,6 +20,11 @@ pub fn run_edit(edit_opts: ElevateEditOptions) -> Result<(), Error> {
     let mut opened_files = Vec::with_capacity(context.files_to_edit.len());
     for (path, arg) in context.files_to_edit.iter().zip(&context.command.arguments) {
         if let Some(path) = path {
+            if let Some(offending_path) =
+                crate::core_protector::is_core_path_protected(path.as_ref())
+            {
+                crate::core_protector::abort_with_violation(&offending_path);
+            }
             match audit::secure_open_for_elevatedit(
                 path,
                 &context.current_user,

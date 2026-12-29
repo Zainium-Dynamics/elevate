@@ -5,7 +5,7 @@ fork of [sudo-rs](https://github.com/memorysafety/sudo-rs) and has since gotten
 its own policy handling and a "core protector" that refuses destructive
 commands (`rm`, `mv`, `cp`, ...) aimed at the protected OS layers, even for
 root. It authenticates through
-[elevate-pam](https://github.com/Zainium-Dynamics/elevate-privilege).
+[elevate-pam](https://github.com/Zainium-Dynamics/elevate-pam).
 
 ## Binaries
 

@@ -74,7 +74,16 @@ pub struct PamLib {
 // Never dlclose — same lifetime contract as classic PAM modules.
 static PAM_LIB: OnceLock<PamLib> = OnceLock::new();
 
+/// Only trust `ELEVATE_ALLOW_LIBPAM` from a real-root invocation -- same
+/// rule `paths.rs` applies to `$ELEVATE_CONFIG`. Without this, any
+/// unprivileged caller of the setuid `elevate`/`elev` binaries could set
+/// this in their own environment and make the (still-root) process fall
+/// back to the host's generic `libpam.so*` instead of `libelevate_pam.so*`,
+/// picking which PAM stack authenticates them.
 fn allow_legacy_libpam() -> bool {
+    if crate::system::User::real_uid() != crate::system::interface::UserId::ROOT {
+        return false;
+    }
     std::env::var_os("ELEVATE_ALLOW_LIBPAM").is_some_and(|v| v != "0")
 }
 

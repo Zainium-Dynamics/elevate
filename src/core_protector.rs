@@ -18,7 +18,7 @@
 //! The root user is NOT exempt from this check, as requested.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 /// These paths are Zainium OS's immutable core layers. Neither these paths
 /// themselves nor anything underneath them may be modified/deleted by a
@@ -83,8 +83,32 @@ fn base_name(arg0: &OsStr) -> String {
         .unwrap_or_else(|| arg0.to_string_lossy().into_owned())
 }
 
+/// Lexically collapses `.` and `..` components without touching the
+/// filesystem (no symlink resolution -- see the note on `path_is_protected`
+/// below).
+fn lexically_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 /// Checks whether the given path (or its normalized form) is equal to, or
 /// falls "underneath", one of the protected prefixes.
+///
+/// A relative argument is resolved against `cwd` first -- `cd
+/// /overlayer/syshub && rm -rf .` is exactly as dangerous as giving the
+/// absolute path, so it must not bypass this check just because it never
+/// writes a leading `/`. `cwd` is `None` only when the current directory
+/// could not be determined, in which case a relative argument is left
+/// unchecked (same as before this resolution was added).
 ///
 /// This only does a textual prefix-match (it does not resolve symlinks) --
 /// so the command's argument is checked as given (after lexical
@@ -92,33 +116,42 @@ fn base_name(arg0: &OsStr) -> String {
 /// elsewhere points at a protected path) -- in production, combining this
 /// with `fs::canonicalize` should also be considered if symlink attacks are
 /// a concern.
-fn path_is_protected(raw_arg: &OsStr) -> Option<String> {
+fn path_is_protected(raw_arg: &OsStr, cwd: Option<&Path>) -> Option<String> {
     let arg_str = raw_arg.to_string_lossy();
 
-    // Only treat arguments that look like absolute paths as paths
-    // (ignore flags like "-rf").
-    if !arg_str.starts_with('/') {
+    // Ignore flags like "-rf"; only arguments that look like a path (either
+    // absolute, or resolvable against cwd) are checked.
+    if arg_str.starts_with('-') {
         return None;
     }
 
-    // Lexical normalization: strip trailing slashes so that
-    // "/overlayer/" also matches "/overlayer".
-    let normalized = arg_str.trim_end_matches('/');
+    let resolved;
+    let normalized: &str = if arg_str.starts_with('/') {
+        resolved = arg_str.trim_end_matches('/').to_string();
+        &resolved
+    } else {
+        let cwd = cwd?;
+        resolved = lexically_normalize(&cwd.join(arg_str.as_ref()))
+            .to_string_lossy()
+            .trim_end_matches('/')
+            .to_string();
+        &resolved
+    };
 
     // the overlay root itself, but not userland (zexlib) or agents under it
     if normalized == crate::paths::get().overlay_root() {
-        return Some(arg_str.into_owned());
+        return Some(normalized.to_string());
     }
 
     for prefix in &protected_prefixes() {
         if normalized == prefix {
-            return Some(arg_str.into_owned());
+            return Some(normalized.to_string());
         }
         // Prefix match: any sub-path starting with protected_path + "/"
         // is also protected (e.g. /overlayer/syshub/bin/ls).
         let prefix_with_slash = format!("{prefix}/");
         if normalized.starts_with(&prefix_with_slash) {
-            return Some(arg_str.into_owned());
+            return Some(normalized.to_string());
         }
     }
 
@@ -165,8 +198,9 @@ pub fn check_command(command_arg0: &OsStr, args: &[std::ffi::OsString]) -> CoreP
         return CoreProtectorVerdict::Allowed;
     }
 
+    let cwd = std::env::current_dir().ok();
     for arg in args {
-        if let Some(offending_path) = path_is_protected(arg) {
+        if let Some(offending_path) = path_is_protected(arg, cwd.as_deref()) {
             return CoreProtectorVerdict::Blocked { offending_path };
         }
     }
@@ -197,6 +231,20 @@ mod tests {
 
     fn args(v: &[&str]) -> Vec<OsString> {
         v.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn relative_path_is_resolved_against_cwd() {
+        let cwd = Path::new("/overlayer/syshub");
+        assert!(path_is_protected(OsStr::new("."), Some(cwd)).is_some());
+        assert!(path_is_protected(OsStr::new("bin/ls"), Some(cwd)).is_some());
+        assert!(path_is_protected(OsStr::new("../elsewhere"), Some(cwd)).is_none());
+        assert!(path_is_protected(OsStr::new("-rf"), Some(cwd)).is_none());
+    }
+
+    #[test]
+    fn relative_path_with_unknown_cwd_is_left_unchecked() {
+        assert!(path_is_protected(OsStr::new("bin/ls"), None).is_none());
     }
 
     #[test]

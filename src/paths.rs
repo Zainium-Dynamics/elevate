@@ -3,10 +3,10 @@
 //! Read from the `[paths]` table of a small TOML file. The file is the first
 //! of these that exists:
 //!
-//! 1. `$ELEVATE_CONFIG`
+//! 1. `$ELEVATE_CONFIG` (only when the real uid is already root)
 //! 2. `/etc/elevate/config.toml`
 //! 3. `/overlayer/syshub/etc/elevate/config.toml`
-//! 4. `./elevate.toml` (dev checkout)
+//! 4. `./elevate.toml` (dev checkout; also only when the real uid is root)
 //!
 //! ```toml
 //! [paths]
@@ -28,6 +28,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+
+use crate::system::User;
+use crate::system::interface::UserId;
 
 const DEFAULT_PREFIX: &str = "/overlayer/syshub";
 const CONFIG_ENV: &str = "ELEVATE_CONFIG";
@@ -143,16 +146,30 @@ impl Default for PathsConfig {
 }
 
 impl PathsConfig {
+    /// `$ELEVATE_CONFIG` and the bare `./elevate.toml` fallback both let
+    /// whoever controls them point this setuid process at an arbitrary
+    /// config file (and, through it, at an arbitrary `libdir` --
+    /// `dynload.rs` dlopens `{libdir}/libelevate_pam.so.0` -- and an
+    /// arbitrary `elevators_file`). A non-root invoker of the setuid
+    /// `elevate`/`elev` binaries must not be able to set either: only trust
+    /// them when the real (not merely effective) uid is already root, the
+    /// same rule sudo/sudo-rs apply to their own env-controlled overrides.
     fn candidates() -> Vec<PathBuf> {
+        Self::candidates_for(User::real_uid() == UserId::ROOT)
+    }
+
+    fn candidates_for(trust_env_and_cwd: bool) -> Vec<PathBuf> {
         let mut out = Vec::new();
-        if let Ok(explicit) = std::env::var(CONFIG_ENV) {
+        if trust_env_and_cwd && let Ok(explicit) = std::env::var(CONFIG_ENV) {
             out.push(PathBuf::from(explicit));
         }
         out.push(PathBuf::from(format!("/etc/{CONFIG_NAME}/config.toml")));
         out.push(PathBuf::from(format!(
             "{DEFAULT_PREFIX}/etc/{CONFIG_NAME}/config.toml"
         )));
-        out.push(PathBuf::from(format!("{CONFIG_NAME}.toml")));
+        if trust_env_and_cwd {
+            out.push(PathBuf::from(format!("{CONFIG_NAME}.toml")));
+        }
         out
     }
 
@@ -251,6 +268,30 @@ mod tests {
     #[test]
     fn hash_inside_quotes_is_kept() {
         assert_eq!(strip_comment("a = \"b#c\" # d").trim(), "a = \"b#c\"");
+    }
+
+    #[test]
+    fn untrusted_caller_ignores_env_and_cwd_relative_candidates() {
+        let candidates = PathsConfig::candidates_for(false);
+        assert_eq!(
+            candidates,
+            vec![
+                PathBuf::from("/etc/elevate/config.toml"),
+                PathBuf::from(format!("{DEFAULT_PREFIX}/etc/elevate/config.toml")),
+            ]
+        );
+    }
+
+    #[test]
+    fn trusted_root_caller_keeps_env_and_cwd_relative_candidates() {
+        let candidates = PathsConfig::candidates_for(true);
+        assert!(candidates.contains(&PathBuf::from("/etc/elevate/config.toml")));
+        assert!(candidates.contains(&PathBuf::from(format!(
+            "{DEFAULT_PREFIX}/etc/elevate/config.toml"
+        ))));
+        // The cwd-relative dev fallback is last, so it's still reachable
+        // for a trusted (real-root) caller.
+        assert_eq!(candidates.last(), Some(&PathBuf::from("elevate.toml")));
     }
 
     #[test]

@@ -149,7 +149,10 @@ fn prompt_password(
         drop(hide_input);
         drop(handlers);
 
-        while let Some(signal) = signal::take_first_pending() {
+        // Only the first pending signal matters here: every arm below either
+        // jumps out via `continue 'getpass` or exits the process, so this
+        // never actually drains more than one.
+        if let Some(signal) = signal::take_first_pending() {
             match signal {
                 SIGTSTP | SIGTTIN | SIGTTOU => {
                     crate::system::kill(crate::system::Process::process_id(), signal)?;

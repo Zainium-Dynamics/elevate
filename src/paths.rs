@@ -259,7 +259,11 @@ mod tests {
         assert_eq!(c.overlay_root(), "/overlayer");
         assert_eq!(
             c.protected_layers(),
-            vec!["/overlayer/syshub", "/overlayer/zaisys", "/overlayer/.syshub-pending"]
+            vec![
+                "/overlayer/syshub",
+                "/overlayer/zaisys",
+                "/overlayer/.syshub-pending"
+            ]
         );
     }
 }

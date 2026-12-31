@@ -60,22 +60,13 @@ jobs:
       - name: Build release notes from the commit log
         id: notes
         run: |
-          set -uo pipefail
+          set -euo pipefail
           prev=$(git tag --sort=-creatordate | grep -vFx "${{ github.ref_name }}" | head -1 || true)
           if [ -n "$prev" ]; then
             notes=$(git log --format='- %s' "$prev..${{ github.ref_name }}")
           else
             notes=$(git log --format='- %s' "${{ github.ref_name }}")
           fi
-          {
-            echo "## release-notes debug"
-            echo "ref_name: ${{ github.ref_name }}"
-            echo "prev: [$prev]"
-            echo "notes line count: $(printf '%s' "$notes" | wc -l)"
-            echo '```'
-            printf '%s\n' "$notes" | head -5
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
           {
             echo "body<<RELEASE_NOTES_EOF"
             printf '%s\n' "$notes"

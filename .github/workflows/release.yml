@@ -49,6 +49,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          fetch-tags: true
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -57,17 +58,22 @@ jobs:
         working-directory: dist
         run: sha256sum *.tar.gz > SHA256SUMS
       - name: Build release notes from the commit log
+        id: notes
         run: |
           set -euo pipefail
           prev=$(git tag --sort=-creatordate | grep -vFx "${{ github.ref_name }}" | head -1 || true)
-          if [ -n "$prev" ]; then
-            git log --format='- %s' "$prev..${{ github.ref_name }}" > RELEASE_NOTES.md
-          else
-            git log --format='- %s' "${{ github.ref_name }}" > RELEASE_NOTES.md
-          fi
+          {
+            echo "body<<RELEASE_NOTES_EOF"
+            if [ -n "$prev" ]; then
+              git log --format='- %s' "$prev..${{ github.ref_name }}"
+            else
+              git log --format='- %s' "${{ github.ref_name }}"
+            fi
+            echo "RELEASE_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2
         with:
-          body_path: RELEASE_NOTES.md
+          body: ${{ steps.notes.outputs.body }}
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS

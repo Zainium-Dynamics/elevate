@@ -60,15 +60,25 @@ jobs:
       - name: Build release notes from the commit log
         id: notes
         run: |
-          set -euo pipefail
+          set -uo pipefail
           prev=$(git tag --sort=-creatordate | grep -vFx "${{ github.ref_name }}" | head -1 || true)
+          if [ -n "$prev" ]; then
+            notes=$(git log --format='- %s' "$prev..${{ github.ref_name }}")
+          else
+            notes=$(git log --format='- %s' "${{ github.ref_name }}")
+          fi
+          {
+            echo "## release-notes debug"
+            echo "ref_name: ${{ github.ref_name }}"
+            echo "prev: [$prev]"
+            echo "notes line count: $(printf '%s' "$notes" | wc -l)"
+            echo '```'
+            printf '%s\n' "$notes" | head -5
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           {
             echo "body<<RELEASE_NOTES_EOF"
-            if [ -n "$prev" ]; then
-              git log --format='- %s' "$prev..${{ github.ref_name }}"
-            else
-              git log --format='- %s' "${{ github.ref_name }}"
-            fi
+            printf '%s\n' "$notes"
             echo "RELEASE_NOTES_EOF"
           } >> "$GITHUB_OUTPUT"
       - uses: softprops/action-gh-release@v2

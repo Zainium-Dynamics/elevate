@@ -46,6 +46,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -53,9 +56,18 @@ jobs:
       - name: Checksums
         working-directory: dist
         run: sha256sum *.tar.gz > SHA256SUMS
+      - name: Build release notes from the commit log
+        run: |
+          set -euo pipefail
+          prev=$(git tag --sort=-creatordate | grep -vFx "${{ github.ref_name }}" | head -1 || true)
+          if [ -n "$prev" ]; then
+            git log --format='- %s' "$prev..${{ github.ref_name }}" > RELEASE_NOTES.md
+          else
+            git log --format='- %s' "${{ github.ref_name }}" > RELEASE_NOTES.md
+          fi
       - uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: RELEASE_NOTES.md
           files: |
             dist/*.tar.gz
             dist/SHA256SUMS
